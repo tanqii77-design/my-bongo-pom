@@ -63,6 +63,10 @@ final class BongoPomView: NSView {
     var bounceOffset: CGFloat = 0
     var recentTapTimes: [TimeInterval] = []
     var lastKeyboardTime: TimeInterval = ProcessInfo.processInfo.systemUptime
+    var lastMouseActivityTime: TimeInterval = 0
+    var isUsingMouse = false
+    var mouseOffset = NSPoint.zero
+    var mouseButtonLit = false
     var isMusicPlaying = false
     var needsPermissionBadge = false
     var holidayMode: HolidayMode = .auto
@@ -94,9 +98,13 @@ final class BongoPomView: NSView {
             } else {
                 self.bounceOffset = 0
             }
-            let cutoff = ProcessInfo.processInfo.systemUptime - 1.0
+            let now = ProcessInfo.processInfo.systemUptime
+            let cutoff = now - 1.0
             if !self.recentTapTimes.isEmpty {
                 self.recentTapTimes.removeAll { $0 < cutoff }
+            }
+            if self.isUsingMouse && (now - self.lastMouseActivityTime) > 1.5 {
+                self.isUsingMouse = false
             }
             self.needsDisplay = true
         }
@@ -173,6 +181,7 @@ final class BongoPomView: NSView {
 
     func triggerKeyTap(keyCode: UInt16) {
         lastKeyboardTime = ProcessInfo.processInfo.systemUptime
+        isUsingMouse = false
         let pos = keyCodeToPos[keyCode] ?? KeyPos(row: Int(keyCode) % 3, col: Int(keyCode) % 9)
         let useLeft: Bool
         if keyCode == 49 { // Spacebar alternates
@@ -184,13 +193,29 @@ final class BongoPomView: NSView {
         tapPaw(left: useLeft, keyPos: pos)
     }
 
-    func wakeFromIdle() {
-        lastKeyboardTime = ProcessInfo.processInfo.systemUptime
+    func wakeFromIdle(updateMousePosition: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lastKeyboardTime = now
+        if updateMousePosition {
+            lastMouseActivityTime = now
+            isUsingMouse = true
+            let loc = NSEvent.mouseLocation
+            let screenFrame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let nx = ((loc.x - screenFrame.minX) / max(1, screenFrame.width)) * 2.0 - 1.0
+            let ny = ((loc.y - screenFrame.minY) / max(1, screenFrame.height)) * 2.0 - 1.0
+            mouseOffset = NSPoint(x: max(-1, min(1, nx)) * 5.0, y: max(-1, min(1, ny)) * 3.5)
+            needsDisplay = true
+        }
     }
 
     func triggerMouseTap() {
-        lastKeyboardTime = ProcessInfo.processInfo.systemUptime
+        wakeFromIdle(updateMousePosition: true)
+        mouseButtonLit = true
         tapPaw(left: false, keyPos: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { [weak self] in
+            self?.mouseButtonLit = false
+            self?.needsDisplay = true
+        }
     }
 
     private func tapPaw(left: Bool, keyPos: KeyPos?) {
@@ -351,25 +376,25 @@ final class BongoPomView: NSView {
         packBody.stroke()
         ctx.restoreGState()
 
-        // 2. Coffee mug on right side of desk
+        // 2. Coffee mug on back-right side of desk
         ctx.saveGState()
-        let mugShadow = NSBezierPath(ovalIn: NSRect(x: 207, y: 20, width: 22, height: 9))
+        let mugShadow = NSBezierPath(ovalIn: NSRect(x: 207, y: 38, width: 19, height: 7))
         NSColor.black.withAlphaComponent(0.28).setFill()
         mugShadow.fill()
 
         // Mug handle
         let handle = NSBezierPath()
-        handle.lineWidth = 2.6
+        handle.lineWidth = 2.2
         handle.lineCapStyle = .round
-        handle.move(to: NSPoint(x: 226, y: 40))
-        handle.curve(to: NSPoint(x: 226, y: 29),
-                     controlPoint1: NSPoint(x: 234, y: 40),
-                     controlPoint2: NSPoint(x: 234, y: 29))
+        handle.move(to: NSPoint(x: 223, y: 54))
+        handle.curve(to: NSPoint(x: 223, y: 45),
+                     controlPoint1: NSPoint(x: 230, y: 54),
+                     controlPoint2: NSPoint(x: 230, y: 45))
         NSColor(calibratedRed: 0.90, green: 0.92, blue: 0.95, alpha: 1.0).setStroke()
         handle.stroke()
 
         // Mug body
-        let mugBody = NSBezierPath(roundedRect: NSRect(x: 208, y: 23, width: 19, height: 21), xRadius: 4, yRadius: 4)
+        let mugBody = NSBezierPath(roundedRect: NSRect(x: 208, y: 40, width: 16, height: 17), xRadius: 3.5, yRadius: 3.5)
         NSColor(calibratedRed: 0.92, green: 0.94, blue: 0.97, alpha: 1.0).setFill()
         mugBody.fill()
         NSColor(calibratedRed: 0.70, green: 0.76, blue: 0.84, alpha: 0.6).setStroke()
@@ -377,30 +402,68 @@ final class BongoPomView: NSView {
         mugBody.stroke()
 
         // Coffee rim & crema
-        let rim = NSBezierPath(ovalIn: NSRect(x: 208, y: 39, width: 19, height: 7))
+        let rim = NSBezierPath(ovalIn: NSRect(x: 208, y: 53, width: 16, height: 6))
         NSColor(calibratedRed: 0.96, green: 0.97, blue: 0.99, alpha: 1.0).setFill()
         rim.fill()
-        let coffee = NSBezierPath(ovalIn: NSRect(x: 210, y: 40, width: 15, height: 5))
+        let coffee = NSBezierPath(ovalIn: NSRect(x: 210, y: 54, width: 12, height: 4))
         NSColor(calibratedRed: 0.30, green: 0.17, blue: 0.10, alpha: 1.0).setFill()
         coffee.fill()
-        let foam = NSBezierPath(ovalIn: NSRect(x: 213, y: 41.2, width: 8, height: 2.5))
+        let foam = NSBezierPath(ovalIn: NSRect(x: 212.5, y: 55, width: 6.5, height: 2.0))
         NSColor(calibratedRed: 0.76, green: 0.56, blue: 0.38, alpha: 0.85).setFill()
         foam.fill()
 
         // Gentle animated rising steam
         for idx in 0..<2 {
-            let xOff = CGFloat(idx) * 5.0
-            let drift = sin(breathPhase * 1.4 + CGFloat(idx) * 1.8) * 1.8
+            let xOff = CGFloat(idx) * 4.5
+            let drift = sin(breathPhase * 1.4 + CGFloat(idx) * 1.8) * 1.6
             let steam = NSBezierPath()
-            steam.lineWidth = 1.2
+            steam.lineWidth = 1.1
             steam.lineCapStyle = .round
-            steam.move(to: NSPoint(x: 214.5 + xOff, y: 47))
-            steam.curve(to: NSPoint(x: 214.5 + xOff + drift, y: 58),
-                        controlPoint1: NSPoint(x: 212.5 + xOff - drift, y: 51),
-                        controlPoint2: NSPoint(x: 216.5 + xOff + drift, y: 54))
+            steam.move(to: NSPoint(x: 213.5 + xOff, y: 60))
+            steam.curve(to: NSPoint(x: 213.5 + xOff + drift, y: 69),
+                        controlPoint1: NSPoint(x: 211.5 + xOff - drift, y: 63),
+                        controlPoint2: NSPoint(x: 215.5 + xOff + drift, y: 66))
             NSColor(calibratedWhite: 0.96, alpha: 0.48).setStroke()
             steam.stroke()
         }
+        ctx.restoreGState()
+
+        // 3. Mousepad & real-time moving mouse on front-right of desk
+        ctx.saveGState()
+        let padPath = NSBezierPath(roundedRect: NSRect(x: 204, y: 15, width: 28, height: 21), xRadius: 4, yRadius: 4)
+        NSColor(calibratedRed: 0.18, green: 0.22, blue: 0.28, alpha: 0.78).setFill()
+        padPath.fill()
+        NSColor(calibratedRed: 0.75, green: 0.82, blue: 0.90, alpha: 0.28).setStroke()
+        padPath.lineWidth = 0.8
+        padPath.stroke()
+
+        let mx = 212 + mouseOffset.x
+        let my = 18.5 + mouseOffset.y
+        let mouseShadow = NSBezierPath(ovalIn: NSRect(x: mx + 1, y: my - 1.5, width: 12, height: 15))
+        NSColor.black.withAlphaComponent(0.30).setFill()
+        mouseShadow.fill()
+
+        let mouseBody = NSBezierPath(roundedRect: NSRect(x: mx, y: my, width: 12, height: 15), xRadius: 5.5, yRadius: 6)
+        NSColor(calibratedRed: 0.86, green: 0.89, blue: 0.94, alpha: 1.0).setFill()
+        mouseBody.fill()
+        NSColor(calibratedRed: 0.45, green: 0.52, blue: 0.62, alpha: 0.8).setStroke()
+        mouseBody.lineWidth = 0.8
+        mouseBody.stroke()
+
+        // Left/right button split & click glow
+        if mouseButtonLit {
+            let clickGlow = NSBezierPath(roundedRect: NSRect(x: mx + 1, y: my + 8, width: 10, height: 6), xRadius: 3, yRadius: 3)
+            NSColor(calibratedRed: 0.56, green: 0.68, blue: 0.84, alpha: 0.9).setFill()
+            clickGlow.fill()
+        }
+        let splitLine = NSBezierPath()
+        splitLine.lineWidth = 0.7
+        splitLine.move(to: NSPoint(x: mx + 6, y: my + 14.5))
+        splitLine.line(to: NSPoint(x: mx + 6, y: my + 8.5))
+        splitLine.move(to: NSPoint(x: mx + 1, y: my + 8.5))
+        splitLine.line(to: NSPoint(x: mx + 11, y: my + 8.5))
+        NSColor(calibratedRed: 0.45, green: 0.52, blue: 0.62, alpha: 0.65).setStroke()
+        splitLine.stroke()
         ctx.restoreGState()
     }
 
@@ -943,8 +1006,15 @@ final class BongoPomView: NSView {
 
         let startX: CGFloat = isLeft ? 94 : 166
         let startY: CGFloat = 76 + breathY * 0.5
-        let tipX: CGFloat = isLeft ? (isDown ? 102 : 96) : (isDown ? 158 : 164)
-        let tipY: CGFloat = isDown ? 43 : (64 + breathY)
+        let tipX: CGFloat
+        let tipY: CGFloat
+        if !isLeft && isUsingMouse {
+            tipX = 218 + mouseOffset.x
+            tipY = (isDown ? 26 : 31) + mouseOffset.y
+        } else {
+            tipX = isLeft ? (isDown ? 102 : 96) : (isDown ? 158 : 164)
+            tipY = isDown ? 43 : (64 + breathY)
+        }
 
         // Arm/paw stroke
         let arm = NSBezierPath()
@@ -1138,7 +1208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .scrollWheel]) { [weak self] _ in
             DispatchQueue.main.async {
-                self?.pomView.wakeFromIdle()
+                self?.pomView.wakeFromIdle(updateMousePosition: true)
             }
         }
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
