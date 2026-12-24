@@ -395,7 +395,7 @@ final class BongoPomView: NSView {
 
         // 2. Coffee mug on right side of desk (beside mousepad)
         ctx.saveGState()
-        let mugShadow = NSBezierPath(ovalIn: NSRect(x: 207, y: 27, width: 19, height: 7))
+        let mugShadow = NSBezierPath(ovalIn: NSRect(x: 193, y: 27, width: 19, height: 7))
         NSColor.black.withAlphaComponent(0.28).setFill()
         mugShadow.fill()
 
@@ -403,15 +403,15 @@ final class BongoPomView: NSView {
         let handle = NSBezierPath()
         handle.lineWidth = 2.2
         handle.lineCapStyle = .round
-        handle.move(to: NSPoint(x: 223, y: 43))
-        handle.curve(to: NSPoint(x: 223, y: 34),
-                     controlPoint1: NSPoint(x: 230, y: 43),
-                     controlPoint2: NSPoint(x: 230, y: 34))
+        handle.move(to: NSPoint(x: 209, y: 43))
+        handle.curve(to: NSPoint(x: 209, y: 34),
+                     controlPoint1: NSPoint(x: 216, y: 43),
+                     controlPoint2: NSPoint(x: 216, y: 34))
         NSColor(calibratedRed: 0.90, green: 0.92, blue: 0.95, alpha: 1.0).setStroke()
         handle.stroke()
 
         // Mug body
-        let mugBody = NSBezierPath(roundedRect: NSRect(x: 208, y: 29, width: 16, height: 17), xRadius: 3.5, yRadius: 3.5)
+        let mugBody = NSBezierPath(roundedRect: NSRect(x: 194, y: 29, width: 16, height: 17), xRadius: 3.5, yRadius: 3.5)
         NSColor(calibratedRed: 0.92, green: 0.94, blue: 0.97, alpha: 1.0).setFill()
         mugBody.fill()
         NSColor(calibratedRed: 0.70, green: 0.76, blue: 0.84, alpha: 0.6).setStroke()
@@ -419,13 +419,13 @@ final class BongoPomView: NSView {
         mugBody.stroke()
 
         // Coffee rim & crema
-        let rim = NSBezierPath(ovalIn: NSRect(x: 208, y: 42, width: 16, height: 6))
+        let rim = NSBezierPath(ovalIn: NSRect(x: 194, y: 42, width: 16, height: 6))
         NSColor(calibratedRed: 0.96, green: 0.97, blue: 0.99, alpha: 1.0).setFill()
         rim.fill()
-        let coffee = NSBezierPath(ovalIn: NSRect(x: 210, y: 43, width: 12, height: 4))
+        let coffee = NSBezierPath(ovalIn: NSRect(x: 196, y: 43, width: 12, height: 4))
         NSColor(calibratedRed: 0.30, green: 0.17, blue: 0.10, alpha: 1.0).setFill()
         coffee.fill()
-        let foam = NSBezierPath(ovalIn: NSRect(x: 212.5, y: 44, width: 6.5, height: 2.0))
+        let foam = NSBezierPath(ovalIn: NSRect(x: 198.5, y: 44, width: 6.5, height: 2.0))
         NSColor(calibratedRed: 0.76, green: 0.56, blue: 0.38, alpha: 0.85).setFill()
         foam.fill()
 
@@ -436,26 +436,30 @@ final class BongoPomView: NSView {
             let steam = NSBezierPath()
             steam.lineWidth = 1.1
             steam.lineCapStyle = .round
-            steam.move(to: NSPoint(x: 213.5 + xOff, y: 49))
-            steam.curve(to: NSPoint(x: 213.5 + xOff + drift, y: 58),
-                        controlPoint1: NSPoint(x: 211.5 + xOff - drift, y: 52),
-                        controlPoint2: NSPoint(x: 215.5 + xOff + drift, y: 55))
+            steam.move(to: NSPoint(x: 199.5 + xOff, y: 49))
+            steam.curve(to: NSPoint(x: 199.5 + xOff + drift, y: 58),
+                        controlPoint1: NSPoint(x: 197.5 + xOff - drift, y: 52),
+                        controlPoint2: NSPoint(x: 201.5 + xOff + drift, y: 55))
             NSColor(calibratedWhite: 0.96, alpha: 0.48).setStroke()
             steam.stroke()
         }
         ctx.restoreGState()
 
-        // 3. Mousepad & real-time moving mouse right next to the keyboard
+        // 3. Mousepad & real-time moving mouse right next to the keyboard (oriented for the Pomeranian)
         ctx.saveGState()
-        let padPath = NSBezierPath(roundedRect: NSRect(x: 179, y: 22, width: 24, height: 21), xRadius: 4, yRadius: 4)
+        let padPath = NSBezierPath(roundedRect: NSRect(x: 159, y: 23, width: 24, height: 22), xRadius: 4, yRadius: 4)
         NSColor(calibratedRed: 0.18, green: 0.22, blue: 0.28, alpha: 0.78).setFill()
         padPath.fill()
         NSColor(calibratedRed: 0.75, green: 0.82, blue: 0.90, alpha: 0.28).setStroke()
         padPath.lineWidth = 0.8
         padPath.stroke()
 
-        let mx = 185 + mouseOffset.x
-        let my = 25.5 + mouseOffset.y
+        let mx = 165.5 + mouseOffset.x
+        let my = 26.5 + mouseOffset.y
+        ctx.translateBy(x: mx + 5.5, y: my + 7)
+        ctx.rotate(by: -10 * .pi / 180)
+        ctx.translateBy(x: -(mx + 5.5), y: -(my + 7))
+
         let mouseShadow = NSBezierPath(ovalIn: NSRect(x: mx + 1, y: my - 1.5, width: 11, height: 14))
         NSColor.black.withAlphaComponent(0.30).setFill()
         mouseShadow.fill()
@@ -467,18 +471,18 @@ final class BongoPomView: NSView {
         mouseBody.lineWidth = 0.8
         mouseBody.stroke()
 
-        // Left/right button split & click glow
+        // Buttons at the front/bottom (under Pomeranian's fingertips)
         if mouseButtonLit {
-            let clickGlow = NSBezierPath(roundedRect: NSRect(x: mx + 1, y: my + 7.5, width: 9, height: 5.5), xRadius: 2.5, yRadius: 2.5)
+            let clickGlow = NSBezierPath(roundedRect: NSRect(x: mx + 1, y: my + 1, width: 9, height: 5.5), xRadius: 2.5, yRadius: 2.5)
             NSColor(calibratedRed: 0.56, green: 0.68, blue: 0.84, alpha: 0.9).setFill()
             clickGlow.fill()
         }
         let splitLine = NSBezierPath()
         splitLine.lineWidth = 0.7
-        splitLine.move(to: NSPoint(x: mx + 5.5, y: my + 13.5))
-        splitLine.line(to: NSPoint(x: mx + 5.5, y: my + 8))
-        splitLine.move(to: NSPoint(x: mx + 1, y: my + 8))
-        splitLine.line(to: NSPoint(x: mx + 10, y: my + 8))
+        splitLine.move(to: NSPoint(x: mx + 5.5, y: my + 0.5))
+        splitLine.line(to: NSPoint(x: mx + 5.5, y: my + 6))
+        splitLine.move(to: NSPoint(x: mx + 1, y: my + 6))
+        splitLine.line(to: NSPoint(x: mx + 10, y: my + 6))
         NSColor(calibratedRed: 0.45, green: 0.52, blue: 0.62, alpha: 0.65).setStroke()
         splitLine.stroke()
         ctx.restoreGState()
@@ -488,10 +492,10 @@ final class BongoPomView: NSView {
     private func drawMechanicalKeyboard(in ctx: CGContext) {
         // Keyboard outer aluminum-frosted chassis (shifted slightly left to leave room for mouse right beside it)
         let kbPath = NSBezierPath()
-        kbPath.move(to: NSPoint(x: 52, y: 24))
-        kbPath.line(to: NSPoint(x: 175, y: 24))
-        kbPath.line(to: NSPoint(x: 167, y: 56))
-        kbPath.line(to: NSPoint(x: 60, y: 56))
+        kbPath.move(to: NSPoint(x: 48, y: 24))
+        kbPath.line(to: NSPoint(x: 155, y: 24))
+        kbPath.line(to: NSPoint(x: 148, y: 56))
+        kbPath.line(to: NSPoint(x: 55, y: 56))
         kbPath.close()
 
         NSColor(calibratedRed: 0.16, green: 0.19, blue: 0.25, alpha: 0.88).setFill()
@@ -509,8 +513,8 @@ final class BongoPomView: NSView {
             let t1 = CGFloat(r + 1) / CGFloat(rows)
             let yBottom = 27 + t0 * 26
             let yTop = 27 + (t1 - 0.06) * 26
-            let leftInset = 62 - t0 * 7
-            let rightInset = 165 + t0 * 7
+            let leftInset = 57 - t0 * 6
+            let rightInset = 146 + t0 * 6
             let rowWidth = rightInset - leftInset
             let keyW = rowWidth / CGFloat(cols)
 
@@ -1024,10 +1028,10 @@ final class BongoPomView: NSView {
         let startX: CGFloat = isLeft ? 94 : 166
         let startY: CGFloat = 76 + breathY * 0.5
 
-        let kbTipX: CGFloat = isLeft ? (94 + progress * 7) : (156 - progress * 6)
+        let kbTipX: CGFloat = isLeft ? (88 + progress * 7) : (144 - progress * 6)
         let kbTipY: CGFloat = (63 + breathY) - progress * 20
 
-        let mouseTipX: CGFloat = 190.5 + mouseOffset.x
+        let mouseTipX: CGFloat = 171 + mouseOffset.x
         let mouseTipY: CGFloat = (36.5 - progress * 4.5) + mouseOffset.y
 
         let tipX = kbTipX + (mouseTipX - kbTipX) * mouseBlend
