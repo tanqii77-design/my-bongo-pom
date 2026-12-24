@@ -9,16 +9,16 @@ struct KeyPos: Equatable {
 }
 
 private let keyCodeToPos: [UInt16: KeyPos] = [
-    // Top row (row 2)
-    53: KeyPos(row: 2, col: 0), 48: KeyPos(row: 2, col: 0), 18: KeyPos(row: 2, col: 0), 12: KeyPos(row: 2, col: 0),
-    19: KeyPos(row: 2, col: 1), 13: KeyPos(row: 2, col: 1),
-    20: KeyPos(row: 2, col: 2), 14: KeyPos(row: 2, col: 2),
-    21: KeyPos(row: 2, col: 3), 15: KeyPos(row: 2, col: 3),
-    23: KeyPos(row: 2, col: 4), 22: KeyPos(row: 2, col: 4), 17: KeyPos(row: 2, col: 4), 16: KeyPos(row: 2, col: 4),
-    26: KeyPos(row: 2, col: 5), 32: KeyPos(row: 2, col: 5),
-    28: KeyPos(row: 2, col: 6), 34: KeyPos(row: 2, col: 6),
-    25: KeyPos(row: 2, col: 7), 31: KeyPos(row: 2, col: 7),
-    29: KeyPos(row: 2, col: 8), 35: KeyPos(row: 2, col: 8), 51: KeyPos(row: 2, col: 8),
+    // Number / Esc row (row 0, farthest from Pomeranian)
+    53: KeyPos(row: 0, col: 0), 48: KeyPos(row: 0, col: 0), 18: KeyPos(row: 0, col: 0), 12: KeyPos(row: 0, col: 0),
+    19: KeyPos(row: 0, col: 1), 13: KeyPos(row: 0, col: 1),
+    20: KeyPos(row: 0, col: 2), 14: KeyPos(row: 0, col: 2),
+    21: KeyPos(row: 0, col: 3), 15: KeyPos(row: 0, col: 3),
+    23: KeyPos(row: 0, col: 4), 22: KeyPos(row: 0, col: 4), 17: KeyPos(row: 0, col: 4), 16: KeyPos(row: 0, col: 4),
+    26: KeyPos(row: 0, col: 5), 32: KeyPos(row: 0, col: 5),
+    28: KeyPos(row: 0, col: 6), 34: KeyPos(row: 0, col: 6),
+    25: KeyPos(row: 0, col: 7), 31: KeyPos(row: 0, col: 7),
+    29: KeyPos(row: 0, col: 8), 35: KeyPos(row: 0, col: 8), 51: KeyPos(row: 0, col: 8),
 
     // Home row (row 1)
     57: KeyPos(row: 1, col: 0), 0: KeyPos(row: 1, col: 0),
@@ -31,17 +31,17 @@ private let keyCodeToPos: [UInt16: KeyPos] = [
     37: KeyPos(row: 1, col: 7),
     41: KeyPos(row: 1, col: 8), 39: KeyPos(row: 1, col: 8), 36: KeyPos(row: 1, col: 8),
 
-    // Bottom row (row 0)
-    56: KeyPos(row: 0, col: 0), 6: KeyPos(row: 0, col: 0),
-    7: KeyPos(row: 0, col: 1),
-    8: KeyPos(row: 0, col: 2),
-    9: KeyPos(row: 0, col: 3),
-    49: KeyPos(row: 0, col: 4), 11: KeyPos(row: 0, col: 4),
-    45: KeyPos(row: 0, col: 5),
-    46: KeyPos(row: 0, col: 6),
-    43: KeyPos(row: 0, col: 7), 47: KeyPos(row: 0, col: 7),
-    44: KeyPos(row: 0, col: 8), 60: KeyPos(row: 0, col: 8),
-    123: KeyPos(row: 0, col: 8), 124: KeyPos(row: 0, col: 8), 125: KeyPos(row: 0, col: 8), 126: KeyPos(row: 0, col: 8),
+    // Spacebar / bottom row (row 2, closest to Pomeranian)
+    56: KeyPos(row: 2, col: 0), 6: KeyPos(row: 2, col: 0),
+    7: KeyPos(row: 2, col: 1),
+    8: KeyPos(row: 2, col: 2),
+    9: KeyPos(row: 2, col: 3),
+    49: KeyPos(row: 2, col: 4), 11: KeyPos(row: 2, col: 4),
+    45: KeyPos(row: 2, col: 5),
+    46: KeyPos(row: 2, col: 6),
+    43: KeyPos(row: 2, col: 7), 47: KeyPos(row: 2, col: 7),
+    44: KeyPos(row: 2, col: 8), 60: KeyPos(row: 2, col: 8),
+    123: KeyPos(row: 2, col: 8), 124: KeyPos(row: 2, col: 8), 125: KeyPos(row: 2, col: 8), 126: KeyPos(row: 2, col: 8),
 ]
 
 enum HolidayMode: Int {
@@ -50,6 +50,7 @@ enum HolidayMode: Int {
     case christmas = 2
     case newYear = 3
     case chineseNewYear = 4
+    case halloween = 5
 }
 
 // MARK: - Pomeranian Canvas View
@@ -72,6 +73,7 @@ final class BongoPomView: NSView {
     var mouseOffset = NSPoint.zero
     var mouseButtonLit = false
     var isMusicPlaying = false
+    var phoneLitUntil: TimeInterval = 0
     var needsPermissionBadge = false
     var holidayMode: HolidayMode = .auto
 
@@ -80,6 +82,8 @@ final class BongoPomView: NSView {
     private var animTimer: Timer?
     private var blinkTimer: Timer?
     private var audioCheckTimer: Timer?
+    private var knownNotifWindowIDs: Set<Int> = []
+    private var didInitNotifWindows = false
     private var nextAlternatingLeft = true
 
     override init(frame frameRect: NSRect) {
@@ -137,10 +141,37 @@ final class BongoPomView: NSView {
             }
         }
 
-        audioCheckTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        audioCheckTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
             self?.refreshMusicPlayingStatus()
+            self?.checkNotificationBanner()
         }
         refreshMusicPlayingStatus()
+        checkNotificationBanner()
+    }
+
+    private func checkNotificationBanner() {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return }
+        var currentIDs = Set<Int>()
+        for w in list {
+            let owner = w[kCGWindowOwnerName as String] as? String ?? ""
+            guard owner == "通知中心" || owner == "NotificationCenter" || owner == "Notification Center" else { continue }
+            let layer = w[kCGWindowLayer as String] as? Int ?? -1
+            guard layer > 0 else { continue }
+            if let wid = w[kCGWindowNumber as String] as? Int {
+                currentIDs.insert(wid)
+            }
+        }
+        if !didInitNotifWindows {
+            knownNotifWindowIDs = currentIDs
+            didInitNotifWindows = true
+            return
+        }
+        let newIDs = currentIDs.subtracting(knownNotifWindowIDs)
+        knownNotifWindowIDs = currentIDs
+        if !newIDs.isEmpty {
+            phoneLitUntil = ProcessInfo.processInfo.systemUptime + 3.2
+            needsDisplay = true
+        }
     }
 
     private static let mediaBundlePrefixes: [String] = [
@@ -393,25 +424,67 @@ final class BongoPomView: NSView {
         packBody.stroke()
         ctx.restoreGState()
 
-        // 2. Coffee mug tucked beside the mousepad
+        // 1.5 Little smartphone on top-left of desk (lights up on macOS / iPhone notification)
         ctx.saveGState()
-        let mugShadow = NSBezierPath(ovalIn: NSRect(x: 177, y: 31, width: 19, height: 7))
+        let isPhoneLit = ProcessInfo.processInfo.systemUptime < phoneLitUntil
+        ctx.translateBy(x: 47, y: 58)
+        ctx.rotate(by: 12 * .pi / 180)
+        ctx.translateBy(x: -47, y: -58)
+
+        let phoneShadow = NSBezierPath(roundedRect: NSRect(x: 41.5, y: 47.5, width: 12, height: 19), xRadius: 2.5, yRadius: 2.5)
+        NSColor.black.withAlphaComponent(0.30).setFill()
+        phoneShadow.fill()
+
+        if isPhoneLit {
+            ctx.setShadow(offset: .zero, blur: 7, color: NSColor(calibratedRed: 0.45, green: 0.78, blue: 1.0, alpha: 0.85).cgColor)
+        }
+        let phoneCase = NSBezierPath(roundedRect: NSRect(x: 41, y: 49, width: 12, height: 19), xRadius: 2.5, yRadius: 2.5)
+        NSColor(calibratedRed: 0.14, green: 0.16, blue: 0.21, alpha: 1.0).setFill()
+        phoneCase.fill()
+        ctx.setShadow(offset: .zero, blur: 0, color: nil)
+
+        NSColor(calibratedRed: 0.65, green: 0.72, blue: 0.82, alpha: 0.75).setStroke()
+        phoneCase.lineWidth = 0.75
+        phoneCase.stroke()
+
+        let screenRect = NSRect(x: 42.3, y: 50.5, width: 9.4, height: 16)
+        let screenPath = NSBezierPath(roundedRect: screenRect, xRadius: 1.5, yRadius: 1.5)
+        if isPhoneLit {
+            let glowGrad = NSGradient(colors: [
+                NSColor(calibratedRed: 0.48, green: 0.76, blue: 0.99, alpha: 1.0),
+                NSColor(calibratedRed: 0.86, green: 0.95, blue: 1.0, alpha: 1.0),
+            ])!
+            glowGrad.draw(in: screenPath, angle: 90)
+
+            // Tiny notification banner pill on screen
+            let notifPill = NSBezierPath(roundedRect: NSRect(x: 43.2, y: 61.5, width: 7.6, height: 3.0), xRadius: 1.2, yRadius: 1.2)
+            NSColor.white.withAlphaComponent(0.95).setFill()
+            notifPill.fill()
+        } else {
+            NSColor(calibratedRed: 0.08, green: 0.10, blue: 0.14, alpha: 1.0).setFill()
+            screenPath.fill()
+        }
+        ctx.restoreGState()
+
+        // 2. Coffee mug on upper-right side of desk
+        ctx.saveGState()
+        let mugShadow = NSBezierPath(ovalIn: NSRect(x: 203, y: 40, width: 18, height: 7))
         NSColor.black.withAlphaComponent(0.28).setFill()
         mugShadow.fill()
 
         // Mug handle
         let handle = NSBezierPath()
-        handle.lineWidth = 2.2
+        handle.lineWidth = 2.0
         handle.lineCapStyle = .round
-        handle.move(to: NSPoint(x: 193, y: 47))
-        handle.curve(to: NSPoint(x: 193, y: 38),
-                     controlPoint1: NSPoint(x: 200, y: 47),
-                     controlPoint2: NSPoint(x: 200, y: 38))
+        handle.move(to: NSPoint(x: 218, y: 55))
+        handle.curve(to: NSPoint(x: 218, y: 47),
+                     controlPoint1: NSPoint(x: 224, y: 55),
+                     controlPoint2: NSPoint(x: 224, y: 47))
         NSColor(calibratedRed: 0.90, green: 0.92, blue: 0.95, alpha: 1.0).setStroke()
         handle.stroke()
 
         // Mug body
-        let mugBody = NSBezierPath(roundedRect: NSRect(x: 178, y: 33, width: 16, height: 17), xRadius: 3.5, yRadius: 3.5)
+        let mugBody = NSBezierPath(roundedRect: NSRect(x: 204, y: 42, width: 15, height: 16), xRadius: 3.5, yRadius: 3.5)
         NSColor(calibratedRed: 0.92, green: 0.94, blue: 0.97, alpha: 1.0).setFill()
         mugBody.fill()
         NSColor(calibratedRed: 0.70, green: 0.76, blue: 0.84, alpha: 0.6).setStroke()
@@ -419,43 +492,43 @@ final class BongoPomView: NSView {
         mugBody.stroke()
 
         // Coffee rim & crema
-        let rim = NSBezierPath(ovalIn: NSRect(x: 178, y: 46, width: 16, height: 6))
+        let rim = NSBezierPath(ovalIn: NSRect(x: 204, y: 54, width: 15, height: 5.5))
         NSColor(calibratedRed: 0.96, green: 0.97, blue: 0.99, alpha: 1.0).setFill()
         rim.fill()
-        let coffee = NSBezierPath(ovalIn: NSRect(x: 180, y: 47, width: 12, height: 4))
+        let coffee = NSBezierPath(ovalIn: NSRect(x: 206, y: 55, width: 11, height: 3.8))
         NSColor(calibratedRed: 0.30, green: 0.17, blue: 0.10, alpha: 1.0).setFill()
         coffee.fill()
-        let foam = NSBezierPath(ovalIn: NSRect(x: 182.5, y: 48, width: 6.5, height: 2.0))
+        let foam = NSBezierPath(ovalIn: NSRect(x: 208, y: 56, width: 6, height: 1.8))
         NSColor(calibratedRed: 0.76, green: 0.56, blue: 0.38, alpha: 0.85).setFill()
         foam.fill()
 
         // Gentle animated rising steam
         for idx in 0..<2 {
-            let xOff = CGFloat(idx) * 4.5
-            let drift = sin(breathPhase * 1.4 + CGFloat(idx) * 1.8) * 1.6
+            let xOff = CGFloat(idx) * 4.0
+            let drift = sin(breathPhase * 1.4 + CGFloat(idx) * 1.8) * 1.5
             let steam = NSBezierPath()
             steam.lineWidth = 1.1
             steam.lineCapStyle = .round
-            steam.move(to: NSPoint(x: 183.5 + xOff, y: 53))
-            steam.curve(to: NSPoint(x: 183.5 + xOff + drift, y: 62),
-                        controlPoint1: NSPoint(x: 181.5 + xOff - drift, y: 56),
-                        controlPoint2: NSPoint(x: 185.5 + xOff + drift, y: 59))
+            steam.move(to: NSPoint(x: 209.5 + xOff, y: 61))
+            steam.curve(to: NSPoint(x: 209.5 + xOff + drift, y: 70),
+                        controlPoint1: NSPoint(x: 207.5 + xOff - drift, y: 64),
+                        controlPoint2: NSPoint(x: 211.5 + xOff + drift, y: 67))
             NSColor(calibratedWhite: 0.96, alpha: 0.48).setStroke()
             steam.stroke()
         }
         ctx.restoreGState()
 
-        // 3. Mousepad & real-time moving mouse right in front of Pomeranian's right paw
+        // 3. Mousepad & real-time moving mouse close to shoulder so arm stays short & cute
         ctx.saveGState()
-        let padPath = NSBezierPath(roundedRect: NSRect(x: 147, y: 31, width: 22, height: 22), xRadius: 4, yRadius: 4)
+        let padPath = NSBezierPath(roundedRect: NSRect(x: 177, y: 44, width: 21, height: 20), xRadius: 4, yRadius: 4)
         NSColor(calibratedRed: 0.18, green: 0.22, blue: 0.28, alpha: 0.78).setFill()
         padPath.fill()
         NSColor(calibratedRed: 0.75, green: 0.82, blue: 0.90, alpha: 0.28).setStroke()
         padPath.lineWidth = 0.8
         padPath.stroke()
 
-        let mx = 152.5 + mouseOffset.x
-        let my = 35.0 + mouseOffset.y
+        let mx = 182.0 + mouseOffset.x
+        let my = 47.0 + mouseOffset.y
         ctx.translateBy(x: mx + 5.5, y: my + 7)
         ctx.rotate(by: -10 * .pi / 180)
         ctx.translateBy(x: -(mx + 5.5), y: -(my + 7))
@@ -491,11 +564,12 @@ final class BongoPomView: NSView {
     // MARK: - Cool Gray Frosted Mechanical Keyboard
     private func drawMechanicalKeyboard(in ctx: CGContext) {
         // Keyboard outer aluminum-frosted chassis (shifted slightly left to leave room for mouse right beside it)
+        // Keyboard centered directly in front of Pomeranian, positioned higher for cute short paws
         let kbPath = NSBezierPath()
-        kbPath.move(to: NSPoint(x: 46, y: 28))
-        kbPath.line(to: NSPoint(x: 143, y: 28))
-        kbPath.line(to: NSPoint(x: 137, y: 58))
-        kbPath.line(to: NSPoint(x: 52, y: 58))
+        kbPath.move(to: NSPoint(x: 76, y: 38))
+        kbPath.line(to: NSPoint(x: 174, y: 38))
+        kbPath.line(to: NSPoint(x: 168, y: 65))
+        kbPath.line(to: NSPoint(x: 82, y: 65))
         kbPath.close()
 
         NSColor(calibratedRed: 0.16, green: 0.19, blue: 0.25, alpha: 0.88).setFill()
@@ -511,22 +585,26 @@ final class BongoPomView: NSView {
         for r in 0..<rows {
             let t0 = CGFloat(r) / CGFloat(rows)
             let t1 = CGFloat(r + 1) / CGFloat(rows)
-            let yBottom = 31 + t0 * 24
-            let yTop = 31 + (t1 - 0.06) * 24
-            let leftInset = 54 - t0 * 5.5
-            let rightInset = 135 + t0 * 5.5
+            let yBottom = 40.5 + t0 * 22
+            let yTop = 40.5 + (t1 - 0.06) * 22
+            let leftInset = 84 - t0 * 5.0
+            let rightInset = 166 + t0 * 5.0
             let rowWidth = rightInset - leftInset
             let keyW = rowWidth / CGFloat(cols)
 
             for c in 0..<cols {
+                // On row 2 (closest to Pomeranian), merge cols 3..5 into a wider spacebar
+                if r == 2 && (c == 4 || c == 5) { continue }
+                let spanCols: CGFloat = (r == 2 && c == 3) ? 3.0 : 1.0
                 let x0 = leftInset + CGFloat(c) * keyW + 1.2
-                let x1 = leftInset + CGFloat(c + 1) * keyW - 1.2
+                let x1 = leftInset + (CGFloat(c) + spanCols) * keyW - 1.2
                 let keyRect = NSRect(x: x0, y: yBottom, width: x1 - x0, height: yTop - yBottom)
                 let keyPath = NSBezierPath(roundedRect: keyRect, xRadius: 2.0, yRadius: 2.0)
 
                 let curPos = KeyPos(row: r, col: c)
-                let isLit = (activeLeftKey == curPos) || (activeRightKey == curPos)
-                let isAccentKey = (r == 2 && c == 0) || (r == 0 && c == 8)
+                let spaceLit = (r == 2 && c == 3) && (activeLeftKey == KeyPos(row: 2, col: 4) || activeRightKey == KeyPos(row: 2, col: 4))
+                let isLit = (activeLeftKey == curPos) || (activeRightKey == curPos) || spaceLit
+                let isAccentKey = (r == 0 && c == 0) || (r == 1 && c == 8)
 
                 if isLit {
                     NSColor(calibratedRed: 0.56, green: 0.68, blue: 0.84, alpha: 0.92).setFill()
@@ -565,6 +643,10 @@ final class BongoPomView: NSView {
         let ld = lunar.component(.day, from: now)
         if (lm == 12 && ld >= 29) || (lm == 1 && (1...7).contains(ld)) {
             return .chineseNewYear
+        }
+        // Halloween: Oct 30 - Nov 1
+        if (gm == 10 && gd >= 30) || (gm == 11 && gd == 1) {
+            return .halloween
         }
         return .none
     }
@@ -639,42 +721,145 @@ final class BongoPomView: NSView {
 
     private func drawRedScarf(in ctx: CGContext, breathY: CGFloat) {
         let scarfRed = NSColor(calibratedRed: 0.80, green: 0.11, blue: 0.16, alpha: 1.0)
-        let scarfDark = NSColor(calibratedRed: 0.62, green: 0.08, blue: 0.12, alpha: 1.0)
+        let scarfDark = NSColor(calibratedRed: 0.60, green: 0.07, blue: 0.11, alpha: 1.0)
         let goldTrim = NSColor(calibratedRed: 0.95, green: 0.77, blue: 0.30, alpha: 1.0)
 
-        // Hanging scarf tail on the right chest
-        let tail = NSBezierPath(roundedRect: NSRect(x: 138, y: 54 + breathY * 0.5, width: 16, height: 28), xRadius: 4, yRadius: 4)
+        // Hanging scarf tail draping down the chest
+        let tail = NSBezierPath(roundedRect: NSRect(x: 136, y: 54 + breathY * 0.5, width: 17, height: 28), xRadius: 4, yRadius: 4)
         scarfDark.setFill()
         tail.fill()
 
         let tailTrim = NSBezierPath()
         tailTrim.lineWidth = 1.6
-        tailTrim.move(to: NSPoint(x: 140, y: 59 + breathY * 0.5))
-        tailTrim.line(to: NSPoint(x: 152, y: 59 + breathY * 0.5))
+        tailTrim.move(to: NSPoint(x: 138, y: 59 + breathY * 0.5))
+        tailTrim.line(to: NSPoint(x: 151, y: 59 + breathY * 0.5))
         goldTrim.setStroke()
         tailTrim.stroke()
 
-        // Main neck wrap
+        // Full wrap-around neck band hugging both outer sides of the neck
         let wrap = NSBezierPath()
-        wrap.move(to: NSPoint(x: 86, y: 84 + breathY * 0.5))
-        wrap.curve(to: NSPoint(x: 174, y: 84 + breathY * 0.5),
-                   controlPoint1: NSPoint(x: 108, y: 72 + breathY * 0.5),
-                   controlPoint2: NSPoint(x: 152, y: 72 + breathY * 0.5))
-        wrap.line(to: NSPoint(x: 170, y: 95 + breathY * 0.5))
-        wrap.curve(to: NSPoint(x: 90, y: 95 + breathY * 0.5),
-                   controlPoint1: NSPoint(x: 150, y: 84 + breathY * 0.5),
-                   controlPoint2: NSPoint(x: 110, y: 84 + breathY * 0.5))
+        wrap.move(to: NSPoint(x: 74, y: 92 + breathY * 0.5))
+        wrap.curve(to: NSPoint(x: 186, y: 92 + breathY * 0.5),
+                   controlPoint1: NSPoint(x: 96, y: 72 + breathY * 0.5),
+                   controlPoint2: NSPoint(x: 164, y: 72 + breathY * 0.5))
+        wrap.curve(to: NSPoint(x: 182, y: 105 + breathY * 0.5),
+                   controlPoint1: NSPoint(x: 190, y: 98 + breathY * 0.5),
+                   controlPoint2: NSPoint(x: 188, y: 104 + breathY * 0.5))
+        wrap.curve(to: NSPoint(x: 78, y: 105 + breathY * 0.5),
+                   controlPoint1: NSPoint(x: 160, y: 86 + breathY * 0.5),
+                   controlPoint2: NSPoint(x: 100, y: 86 + breathY * 0.5))
+        wrap.curve(to: NSPoint(x: 74, y: 92 + breathY * 0.5),
+                   controlPoint1: NSPoint(x: 72, y: 104 + breathY * 0.5),
+                   controlPoint2: NSPoint(x: 70, y: 98 + breathY * 0.5))
         wrap.close()
         scarfRed.setFill()
         wrap.fill()
 
+        // Subtle shadow fold along the lower edge of the wrap
+        let fold = NSBezierPath()
+        fold.lineWidth = 1.4
+        fold.move(to: NSPoint(x: 77, y: 92 + breathY * 0.5))
+        fold.curve(to: NSPoint(x: 183, y: 92 + breathY * 0.5),
+                   controlPoint1: NSPoint(x: 98, y: 75 + breathY * 0.5),
+                   controlPoint2: NSPoint(x: 162, y: 75 + breathY * 0.5))
+        scarfDark.setStroke()
+        fold.stroke()
+
         // Center knot
-        let knot = NSBezierPath(roundedRect: NSRect(x: 136, y: 74 + breathY * 0.5, width: 18, height: 13), xRadius: 5, yRadius: 5)
+        let knot = NSBezierPath(roundedRect: NSRect(x: 134, y: 76 + breathY * 0.5, width: 20, height: 14), xRadius: 6, yRadius: 6)
         scarfRed.setFill()
         knot.fill()
-        goldTrim.withAlphaComponent(0.75).setStroke()
-        knot.lineWidth = 0.9
+        goldTrim.withAlphaComponent(0.78).setStroke()
+        knot.lineWidth = 1.0
         knot.stroke()
+    }
+
+    private func drawVampireCape(in ctx: CGContext, breathY: CGFloat) {
+        let capeOuter = NSColor(calibratedRed: 0.08, green: 0.07, blue: 0.11, alpha: 1.0)
+        let capeRed = NSColor(calibratedRed: 0.72, green: 0.09, blue: 0.17, alpha: 1.0)
+        let goldColor = NSColor(calibratedRed: 0.92, green: 0.74, blue: 0.28, alpha: 1.0)
+
+        // Wide billowing cape drape behind body & shoulders
+        let capeDrape = NSBezierPath()
+        capeDrape.move(to: NSPoint(x: 78, y: 108 + breathY * 0.4))
+        capeDrape.curve(to: NSPoint(x: 50, y: 68 + breathY * 0.3),
+                        controlPoint1: NSPoint(x: 62, y: 92 + breathY * 0.4),
+                        controlPoint2: NSPoint(x: 54, y: 78 + breathY * 0.3))
+        capeDrape.line(to: NSPoint(x: 210, y: 68 + breathY * 0.3))
+        capeDrape.curve(to: NSPoint(x: 182, y: 108 + breathY * 0.4),
+                        controlPoint1: NSPoint(x: 206, y: 78 + breathY * 0.3),
+                        controlPoint2: NSPoint(x: 198, y: 92 + breathY * 0.4))
+        capeDrape.close()
+        capeOuter.setFill()
+        capeDrape.fill()
+
+        // Left & right tall, wide Dracula collars flaring out past the headphones
+        for isLeft in [true, false] {
+            let collar = NSBezierPath()
+            let inner = NSBezierPath()
+            if isLeft {
+                collar.move(to: NSPoint(x: 82, y: 74 + breathY * 0.5))
+                collar.curve(to: NSPoint(x: 52, y: 148 + breathY * 0.4),
+                             controlPoint1: NSPoint(x: 62, y: 96 + breathY * 0.4),
+                             controlPoint2: NSPoint(x: 52, y: 124 + breathY * 0.4))
+                collar.line(to: NSPoint(x: 88, y: 132 + breathY * 0.4))
+                collar.close()
+
+                inner.move(to: NSPoint(x: 82, y: 78 + breathY * 0.5))
+                inner.curve(to: NSPoint(x: 58, y: 141 + breathY * 0.4),
+                            controlPoint1: NSPoint(x: 66, y: 98 + breathY * 0.4),
+                            controlPoint2: NSPoint(x: 58, y: 122 + breathY * 0.4))
+                inner.line(to: NSPoint(x: 86, y: 128 + breathY * 0.4))
+                inner.close()
+            } else {
+                collar.move(to: NSPoint(x: 178, y: 74 + breathY * 0.5))
+                collar.curve(to: NSPoint(x: 208, y: 148 + breathY * 0.4),
+                             controlPoint1: NSPoint(x: 198, y: 96 + breathY * 0.4),
+                             controlPoint2: NSPoint(x: 208, y: 124 + breathY * 0.4))
+                collar.line(to: NSPoint(x: 172, y: 132 + breathY * 0.4))
+                collar.close()
+
+                inner.move(to: NSPoint(x: 178, y: 78 + breathY * 0.5))
+                inner.curve(to: NSPoint(x: 202, y: 141 + breathY * 0.4),
+                            controlPoint1: NSPoint(x: 194, y: 98 + breathY * 0.4),
+                            controlPoint2: NSPoint(x: 202, y: 122 + breathY * 0.4))
+                inner.line(to: NSPoint(x: 174, y: 128 + breathY * 0.4))
+                inner.close()
+            }
+            capeOuter.setFill()
+            collar.fill()
+            capeRed.setFill()
+            inner.fill()
+        }
+
+        // Cape shoulder clasp & ruby brooch
+        let strap = NSBezierPath()
+        strap.lineWidth = 2.6
+        strap.move(to: NSPoint(x: 92, y: 78 + breathY * 0.5))
+        strap.curve(to: NSPoint(x: 168, y: 78 + breathY * 0.5),
+                    controlPoint1: NSPoint(x: 112, y: 69 + breathY * 0.5),
+                    controlPoint2: NSPoint(x: 148, y: 69 + breathY * 0.5))
+        capeRed.setStroke()
+        strap.stroke()
+
+        let brooch = NSBezierPath(ovalIn: NSRect(x: 125.5, y: 68 + breathY * 0.5, width: 9, height: 9))
+        capeRed.setFill()
+        brooch.fill()
+        goldColor.setStroke()
+        brooch.lineWidth = 1.4
+        brooch.stroke()
+    }
+
+    private func drawVampireFangs(in ctx: CGContext) {
+        NSColor.white.setFill()
+        for fx in [123.5, 134.5] {
+            let fang = NSBezierPath()
+            fang.move(to: NSPoint(x: fx - 1.6, y: 98.5))
+            fang.line(to: NSPoint(x: fx + 1.6, y: 98.5))
+            fang.line(to: NSPoint(x: fx, y: 93.8))
+            fang.close()
+            fang.fill()
+        }
     }
 
     private func drawMusicNotes(in ctx: CGContext) {
@@ -729,6 +914,10 @@ final class BongoPomView: NSView {
         let furGoldLight = NSColor(calibratedRed: 0.94, green: 0.75, blue: 0.43, alpha: 1.0)
 
         // Fluffy body behind desk
+        if holiday == .halloween {
+            drawVampireCape(in: ctx, breathY: breathY)
+        }
+
         let bodyRect = NSRect(x: 78, y: 52 + breathY * 0.5, width: 104, height: 74)
         let bodyPath = NSBezierPath(ovalIn: bodyRect)
         furBlack.setFill()
@@ -840,6 +1029,10 @@ final class BongoPomView: NSView {
                     controlPoint1: NSPoint(x: 132, y: 97),
                     controlPoint2: NSPoint(x: 136, y: 97))
         mouth.stroke()
+
+        if holiday == .halloween {
+            drawVampireFangs(in: ctx)
+        }
 
         if recentCount >= 4 {
             let tongue = NSBezierPath(ovalIn: NSRect(x: 126.5, y: 92.5, width: 7, height: 6))
@@ -999,20 +1192,6 @@ final class BongoPomView: NSView {
         rightCup.lineWidth = 1.2
         leftCup.stroke()
         rightCup.stroke()
-
-        // White wired cable draping from left earcup down to desk
-        let wire = NSBezierPath()
-        wire.lineWidth = 1.8
-        wire.lineCapStyle = .round
-        wire.move(to: NSPoint(x: 73, y: 103))
-        wire.curve(to: NSPoint(x: 42, y: 42),
-                   controlPoint1: NSPoint(x: 64, y: 82),
-                   controlPoint2: NSPoint(x: 48, y: 66))
-        wire.curve(to: NSPoint(x: 36, y: 18),
-                   controlPoint1: NSPoint(x: 38, y: 30),
-                   controlPoint2: NSPoint(x: 36, y: 24))
-        NSColor(calibratedRed: 0.95, green: 0.96, blue: 0.98, alpha: 0.94).setStroke()
-        wire.stroke()
     }
 
     // MARK: - Fluffy Black & Gold Paws
@@ -1028,21 +1207,27 @@ final class BongoPomView: NSView {
         let startX: CGFloat = isLeft ? 94 : 166
         let startY: CGFloat = 76 + breathY * 0.5
 
-        let kbTipX: CGFloat = isLeft ? (82 + progress * 7) : (132 - progress * 6)
-        let kbTipY: CGFloat = (64 + breathY) - progress * 19
+        let kbTipX: CGFloat = isLeft ? (103 + progress * 3) : (152 - progress * 3)
+        let kbTipY: CGFloat = (66 + breathY) - progress * 13
 
-        let mouseTipX: CGFloat = 158 + mouseOffset.x
-        let mouseTipY: CGFloat = (45 - progress * 4.5) + mouseOffset.y
+        let mouseTipX: CGFloat = 187.5 + mouseOffset.x
+        let mouseTipY: CGFloat = (57 - progress * 4.0) + mouseOffset.y
 
         let tipX = kbTipX + (mouseTipX - kbTipX) * mouseBlend
         let tipY = kbTipY + (mouseTipY - kbTipY) * mouseBlend
+
+        // Short, chubby outward-bowed paw curve
+        let elbowX = (startX + tipX) * 0.5 + (isLeft ? -4.0 : 4.0)
+        let elbowY = (startY + tipY) * 0.5 + 2.0
 
         // Arm/paw stroke
         let arm = NSBezierPath()
         arm.lineWidth = 15.0
         arm.lineCapStyle = .round
         arm.move(to: NSPoint(x: startX, y: startY))
-        arm.line(to: NSPoint(x: tipX, y: tipY))
+        arm.curve(to: NSPoint(x: tipX, y: tipY),
+                  controlPoint1: NSPoint(x: elbowX, y: startY - 4),
+                  controlPoint2: NSPoint(x: elbowX, y: elbowY))
         furBlack.setStroke()
         arm.stroke()
 
@@ -1189,6 +1374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("圣诞节（圣诞帽）", .christmas),
             ("跨年（背景烟花）", .newYear),
             ("中国新年（红围巾）", .chineseNewYear),
+            ("万圣节（吸血鬼）", .halloween),
             ("无装扮（日常）", .none),
         ]
         for (title, mode) in holidays {
