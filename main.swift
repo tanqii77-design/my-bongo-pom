@@ -53,6 +53,11 @@ enum HolidayMode: Int {
     case halloween = 5
 }
 
+enum RenderStyle: Int {
+    case pixel = 0
+    case vector = 1
+}
+
 // MARK: - Pomeranian Canvas View
 final class BongoPomView: NSView {
     var leftPawDown = false
@@ -73,18 +78,22 @@ final class BongoPomView: NSView {
     var mouseOffset = NSPoint.zero
     var mouseButtonLit = false
     var isMusicPlaying = false
-    var phoneLitUntil: TimeInterval = 0
+    var happyUntil: TimeInterval = 0
+    var isAntiTouchEnabled = false
     var needsPermissionBadge = false
     var holidayMode: HolidayMode = .auto
+    var renderStyle: RenderStyle = .pixel
 
     private var leftTimer: Timer?
     private var rightTimer: Timer?
     private var animTimer: Timer?
     private var blinkTimer: Timer?
     private var audioCheckTimer: Timer?
-    private var knownNotifWindowIDs: Set<Int> = []
-    private var didInitNotifWindows = false
     private var nextAlternatingLeft = true
+    private var lastHeadPatX: CGFloat?
+    private var lastHeadPatDir: Int = 0
+    private var headPatScore: Int = 0
+    private var lastHeadPatMoveTime: TimeInterval = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -141,37 +150,10 @@ final class BongoPomView: NSView {
             }
         }
 
-        audioCheckTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+        audioCheckTimer = Timer.scheduledTimer(withTimeInterval: 0.9, repeats: true) { [weak self] _ in
             self?.refreshMusicPlayingStatus()
-            self?.checkNotificationBanner()
         }
         refreshMusicPlayingStatus()
-        checkNotificationBanner()
-    }
-
-    private func checkNotificationBanner() {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return }
-        var currentIDs = Set<Int>()
-        for w in list {
-            let owner = w[kCGWindowOwnerName as String] as? String ?? ""
-            guard owner == "通知中心" || owner == "NotificationCenter" || owner == "Notification Center" else { continue }
-            let layer = w[kCGWindowLayer as String] as? Int ?? -1
-            guard layer > 0 else { continue }
-            if let wid = w[kCGWindowNumber as String] as? Int {
-                currentIDs.insert(wid)
-            }
-        }
-        if !didInitNotifWindows {
-            knownNotifWindowIDs = currentIDs
-            didInitNotifWindows = true
-            return
-        }
-        let newIDs = currentIDs.subtracting(knownNotifWindowIDs)
-        knownNotifWindowIDs = currentIDs
-        if !newIDs.isEmpty {
-            phoneLitUntil = ProcessInfo.processInfo.systemUptime + 3.2
-            needsDisplay = true
-        }
     }
 
     private static let mediaBundlePrefixes: [String] = [
@@ -242,7 +224,14 @@ final class BongoPomView: NSView {
         tapPaw(left: useLeft, keyPos: pos)
     }
 
-    func wakeFromIdle(updateMousePosition: Bool = false) {
+    func cancelHappy() {
+        happyUntil = 0
+        lastHeadPatX = nil
+        lastHeadPatDir = 0
+        headPatScore = 0
+    }
+
+    func wakeFromIdle(updateMousePosition: Bool = false, windowFrame: NSRect? = nil) {
         let now = ProcessInfo.processInfo.systemUptime
         lastKeyboardTime = now
         if updateMousePosition {
@@ -253,6 +242,41 @@ final class BongoPomView: NSView {
             let nx = ((loc.x - screenFrame.minX) / max(1, screenFrame.width)) * 2.0 - 1.0
             let ny = ((loc.y - screenFrame.minY) / max(1, screenFrame.height)) * 2.0 - 1.0
             targetMouseOffset = NSPoint(x: max(-1, min(1, nx)) * 4.5, y: max(-1, min(1, ny)) * 3.0)
+
+            // Head-patting detection (disabled when anti-touch / click-through mode is active)
+            if !isAntiTouchEnabled, let wf = windowFrame, wf.width > 0, wf.height > 0 {
+                if now - lastHeadPatMoveTime > 0.55 {
+                    headPatScore = 0
+                }
+                lastHeadPatMoveTime = now
+                let ux = (loc.x - wf.minX) / wf.width
+                let uy = (loc.y - wf.minY) / wf.height // AppKit: 0 = bottom, 1 = top
+                let onHead = ux >= 0.26 && ux <= 0.74 && uy >= 0.40 && uy <= 0.88
+                if onHead {
+                    if let prevX = lastHeadPatX {
+                        let dx = loc.x - prevX
+                        if abs(dx) > 3.0 {
+                            let dir = dx > 0 ? 1 : -1
+                            if lastHeadPatDir != 0 && dir != lastHeadPatDir {
+                                headPatScore += 1
+                                if headPatScore >= 2 {
+                                    happyUntil = now + 1.6
+                                }
+                            }
+                            lastHeadPatDir = dir
+                            lastHeadPatX = loc.x
+                        }
+                    } else {
+                        lastHeadPatX = loc.x
+                    }
+                } else {
+                    lastHeadPatX = nil
+                    lastHeadPatDir = 0
+                    headPatScore = 0
+                }
+            } else if isAntiTouchEnabled {
+                cancelHappy()
+            }
         }
     }
 
@@ -299,36 +323,48 @@ final class BongoPomView: NSView {
         super.draw(dirtyRect)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
 
-        let isSleeping = (ProcessInfo.processInfo.systemUptime - lastKeyboardTime) >= 20.0
-        let breathY = isSleeping ? sin(breathPhase * 0.65) * 1.8 : sin(breathPhase) * 1.4
-        let headBobY = isSleeping ? (breathY - 2.0) : (breathY - bounceOffset * 0.65)
+        let now = ProcessInfo.processInfo.systemUptime
+        let isHappy = !isAntiTouchEnabled && now < happyUntil
+        let isSleeping = !isHappy && (now - lastKeyboardTime) >= 20.0
+        let activeHoliday = resolvedHoliday()
 
         ctx.saveGState()
         ctx.scaleBy(x: bounds.width / 260.0, y: bounds.height / 210.0)
 
-        let activeHoliday = resolvedHoliday()
-        if activeHoliday == .newYear {
-            drawFireworks(in: ctx)
-        }
+        if renderStyle == .pixel {
+            drawPixelScene(in: ctx, holiday: activeHoliday, sleeping: isSleeping, happy: isHappy)
+        } else {
+            ctx.setAllowsAntialiasing(true)
+            ctx.setShouldAntialias(true)
 
-        drawFrostedDesk(in: ctx)
-        drawPomeranianBody(in: ctx, breathY: breathY, headBobY: headBobY, holiday: activeHoliday, sleeping: isSleeping)
-        drawMechanicalKeyboard(in: ctx)
-        drawDeskOrnaments(in: ctx)
-        drawPaws(in: ctx, breathY: breathY)
+            let breathY = isSleeping ? sin(breathPhase * 0.65) * 1.8 : sin(breathPhase) * 1.4
+            let headBobY = isHappy ? sin(breathPhase * 4.0) * 1.5 : (isSleeping ? (breathY - 2.0) : (breathY - bounceOffset * 0.65))
 
-        if isSleeping {
-            drawSleepingZzz(in: ctx)
-        }
+            if activeHoliday == .newYear {
+                drawFireworks(in: ctx)
+            }
 
-        if isMusicPlaying {
-            drawMusicNotes(in: ctx)
+            drawFrostedDesk(in: ctx)
+            drawPomeranianBody(in: ctx, breathY: breathY, headBobY: headBobY, holiday: activeHoliday, sleeping: isSleeping, happy: isHappy)
+            drawMechanicalKeyboard(in: ctx)
+            drawDeskOrnaments(in: ctx)
+            drawPaws(in: ctx, breathY: breathY)
+
+            if isHappy {
+                drawHappyHearts(in: ctx)
+            }
+            if isSleeping {
+                drawSleepingZzz(in: ctx)
+            }
+            if isMusicPlaying {
+                drawMusicNotes(in: ctx)
+            }
         }
 
         if needsPermissionBadge {
+            ctx.setAllowsAntialiasing(true)
+            ctx.setShouldAntialias(true)
             drawPermissionHint(in: ctx)
         }
 
@@ -422,48 +458,6 @@ final class BongoPomView: NSView {
         NSColor(calibratedWhite: 0.72, alpha: 0.6).setStroke()
         packBody.lineWidth = 0.7
         packBody.stroke()
-        ctx.restoreGState()
-
-        // 1.5 Little smartphone on top-left of desk (lights up on macOS / iPhone notification)
-        ctx.saveGState()
-        let isPhoneLit = ProcessInfo.processInfo.systemUptime < phoneLitUntil
-        ctx.translateBy(x: 47, y: 58)
-        ctx.rotate(by: 12 * .pi / 180)
-        ctx.translateBy(x: -47, y: -58)
-
-        let phoneShadow = NSBezierPath(roundedRect: NSRect(x: 41.5, y: 47.5, width: 12, height: 19), xRadius: 2.5, yRadius: 2.5)
-        NSColor.black.withAlphaComponent(0.30).setFill()
-        phoneShadow.fill()
-
-        if isPhoneLit {
-            ctx.setShadow(offset: .zero, blur: 7, color: NSColor(calibratedRed: 0.45, green: 0.78, blue: 1.0, alpha: 0.85).cgColor)
-        }
-        let phoneCase = NSBezierPath(roundedRect: NSRect(x: 41, y: 49, width: 12, height: 19), xRadius: 2.5, yRadius: 2.5)
-        NSColor(calibratedRed: 0.14, green: 0.16, blue: 0.21, alpha: 1.0).setFill()
-        phoneCase.fill()
-        ctx.setShadow(offset: .zero, blur: 0, color: nil)
-
-        NSColor(calibratedRed: 0.65, green: 0.72, blue: 0.82, alpha: 0.75).setStroke()
-        phoneCase.lineWidth = 0.75
-        phoneCase.stroke()
-
-        let screenRect = NSRect(x: 42.3, y: 50.5, width: 9.4, height: 16)
-        let screenPath = NSBezierPath(roundedRect: screenRect, xRadius: 1.5, yRadius: 1.5)
-        if isPhoneLit {
-            let glowGrad = NSGradient(colors: [
-                NSColor(calibratedRed: 0.48, green: 0.76, blue: 0.99, alpha: 1.0),
-                NSColor(calibratedRed: 0.86, green: 0.95, blue: 1.0, alpha: 1.0),
-            ])!
-            glowGrad.draw(in: screenPath, angle: 90)
-
-            // Tiny notification banner pill on screen
-            let notifPill = NSBezierPath(roundedRect: NSRect(x: 43.2, y: 61.5, width: 7.6, height: 3.0), xRadius: 1.2, yRadius: 1.2)
-            NSColor.white.withAlphaComponent(0.95).setFill()
-            notifPill.fill()
-        } else {
-            NSColor(calibratedRed: 0.08, green: 0.10, blue: 0.14, alpha: 1.0).setFill()
-            screenPath.fill()
-        }
         ctx.restoreGState()
 
         // 2. Coffee mug on upper-right side of desk
@@ -906,8 +900,374 @@ final class BongoPomView: NSView {
         }
     }
 
-    // MARK: - Black & Gold Pomeranian + Wired Headphones
-    private func drawPomeranianBody(in ctx: CGContext, breathY: CGFloat, headBobY: CGFloat, holiday: HolidayMode, sleeping: Bool) {
+    private func drawHappyHearts(in ctx: CGContext) {
+        let lift = CGFloat((breathPhase * 12.0).truncatingRemainder(dividingBy: 18.0))
+        for (hx, hy) in [(CGFloat(72), CGFloat(158) + lift * 0.7), (CGFloat(182), CGFloat(162) + ((lift + 8).truncatingRemainder(dividingBy: 18)) * 0.7)] {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13, weight: .bold),
+                .foregroundColor: NSColor(calibratedRed: 0.98, green: 0.44, blue: 0.52, alpha: 0.95)
+            ]
+            NSAttributedString(string: "♥", attributes: attrs).draw(at: NSPoint(x: hx, y: hy))
+        }
+    }
+
+    // MARK: - Pixel Art Renderer (65 x 52 Grid, 4pt per virtual pixel)
+    private func drawPixelScene(in ctx: CGContext, holiday: HolidayMode, sleeping: Bool, happy: Bool) {
+        ctx.saveGState()
+        // Flip Y so grid (0,0) is top-left, matching 65x52 sprite coordinates
+        ctx.translateBy(x: 0, y: 208)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.setAllowsAntialiasing(false)
+        ctx.setShouldAntialias(false)
+
+        let S: CGFloat = 4.0
+        func px(_ x: Int, _ y: Int, _ color: NSColor) {
+            color.setFill()
+            ctx.fill(CGRect(x: CGFloat(x) * S, y: CGFloat(y) * S, width: S, height: S))
+        }
+        func rect(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ color: NSColor) {
+            color.setFill()
+            ctx.fill(CGRect(x: CGFloat(x) * S, y: CGFloat(y) * S, width: CGFloat(w) * S, height: CGFloat(h) * S))
+        }
+        func ellipsePx(_ cx: Int, _ cy: Int, _ rx: CGFloat, _ ry: CGFloat, _ color: NSColor) {
+            color.setFill()
+            let maxY = Int(ceil(ry))
+            let maxX = Int(ceil(rx))
+            for dy in -maxY...maxY {
+                for dx in -maxX...maxX {
+                    let v = (CGFloat(dx * dx) / (rx * rx)) + (CGFloat(dy * dy) / (ry * ry))
+                    if v <= 1.0 {
+                        ctx.fill(CGRect(x: CGFloat(cx + dx) * S, y: CGFloat(cy + dy) * S, width: S, height: S))
+                    }
+                }
+            }
+        }
+        func drawPixelSprite(_ rows: [String], x: Int, y: Int, color: NSColor) {
+            color.setFill()
+            for (dy, line) in rows.enumerated() {
+                for (dx, ch) in line.enumerated() where ch == "#" {
+                    ctx.fill(CGRect(x: CGFloat(x + dx) * S, y: CGFloat(y + dy) * S, width: S, height: S))
+                }
+            }
+        }
+
+        // 1. New Year Fireworks
+        if holiday == .newYear {
+            let bursts: [(cx: CGFloat, cy: CGFloat, color: NSColor, off: CGFloat)] = [
+                (11, 10, NSColor(calibratedRed: 0.99, green: 0.83, blue: 0.30, alpha: 1.0), 0.0),
+                (54, 11, NSColor(calibratedRed: 0.96, green: 0.45, blue: 0.71, alpha: 1.0), 1.3),
+                (33, 5,  NSColor(calibratedRed: 0.40, green: 0.91, blue: 0.98, alpha: 1.0), 2.5),
+            ]
+            let dirs: [(CGFloat, CGFloat)] = [(1,0),(-1,0),(0,1),(0,-1),(0.7,0.7),(-0.7,0.7),(0.7,-0.7),(-0.7,-0.7)]
+            for b in bursts {
+                let p = ((breathPhase * 0.45 + b.off).truncatingRemainder(dividingBy: 3.0)) / 3.0
+                if p > 0.82 { continue }
+                let rad = 1.5 + p * 5.0
+                for (dx, dy) in dirs {
+                    px(Int(round(b.cx + dx * rad)), Int(round(b.cy + dy * rad)), b.color)
+                    if p > 0.2 {
+                        px(Int(round(b.cx + dx * rad * 0.55)), Int(round(b.cy + dy * rad * 0.55)), NSColor.white)
+                    }
+                }
+            }
+        }
+
+        // 2. Frosted Glass Pixel Desk
+        let deskFill = NSColor(calibratedRed: 0.13, green: 0.16, blue: 0.21, alpha: 0.72)
+        let deskRim = NSColor(calibratedRed: 0.89, green: 0.91, blue: 0.94, alpha: 0.52)
+        for row in 0..<14 {
+            let y = 35 + row
+            let inset = Int(floor(CGFloat(14 - row) * 0.35))
+            let x0 = 4 + inset
+            let w = 57 - inset * 2
+            rect(x0, y, w, 1, deskFill)
+            if row == 0 { rect(x0, y, w, 1, deskRim) }
+            px(x0, y, deskRim)
+            px(x0 + w - 1, y, deskRim)
+        }
+        rect(4, 49, 57, 1, deskRim)
+
+        // 3. Left Hongtashan Pack (no phone)
+        rect(8, 39, 5, 6, NSColor(calibratedRed: 0.96, green: 0.95, blue: 0.92, alpha: 1.0))
+        rect(8, 39, 5, 2, NSColor(calibratedRed: 0.78, green: 0.12, blue: 0.17, alpha: 1.0))
+        rect(8, 41, 5, 1, NSColor(calibratedRed: 0.92, green: 0.70, blue: 0.03, alpha: 1.0))
+        px(10, 43, NSColor(calibratedRed: 0.78, green: 0.12, blue: 0.17, alpha: 1.0))
+
+        // 4. Centered Pixel Mechanical Keyboard (3 rows x 8 cols; top row r=0 closest to Pom has wide spacebar)
+        rect(19, 36, 25, 8, NSColor(calibratedRed: 0.16, green: 0.19, blue: 0.24, alpha: 0.92))
+        rect(19, 36, 25, 1, NSColor(calibratedRed: 0.75, green: 0.81, blue: 0.89, alpha: 0.35))
+        let leftLitPos = activeLeftKey.map { KeyPos(row: 2 - $0.row, col: min(7, $0.col)) }
+        let rightLitPos = activeRightKey.map { KeyPos(row: 2 - $0.row, col: min(7, $0.col)) }
+        for r in 0..<3 {
+            for c in 0..<8 {
+                if r == 0 && (c == 3 || c == 4) { continue }
+                let kx = 20 + c * 3
+                let ky = 37 + r * 2
+                let kw = (r == 0 && c == 2) ? 8 : 2
+                let cur = KeyPos(row: r, col: c)
+                let spaceLit = (r == 0 && c == 2) && (leftLitPos == KeyPos(row: 0, col: 4) || rightLitPos == KeyPos(row: 0, col: 4))
+                let isLit = (leftLitPos == cur) || (rightLitPos == cur) || spaceLit
+                let isAcc = (r == 2 && c == 0) || (r == 1 && c == 7)
+                let keyColor: NSColor = isLit
+                    ? NSColor(calibratedRed: 0.58, green: 0.77, blue: 0.99, alpha: 1.0)
+                    : (isAcc ? NSColor(calibratedRed: 0.39, green: 0.45, blue: 0.55, alpha: 1.0) : NSColor(calibratedRed: 0.28, green: 0.33, blue: 0.41, alpha: 1.0))
+                rect(kx, ky, kw, 1, keyColor)
+            }
+        }
+
+        // 5. Pixel Mousepad & Real-time Moving Mouse
+        rect(45, 36, 6, 6, NSColor(calibratedRed: 0.18, green: 0.21, blue: 0.27, alpha: 0.85))
+        let mox = Int(round(max(-1.0, min(1.0, mouseOffset.x / 3.0))))
+        let moy = Int(round(max(-1.0, min(1.0, -mouseOffset.y / 2.2))))
+        let mx = 47 + mox
+        let my = 38 + moy
+        rect(mx, my, 3, 4, NSColor(calibratedRed: 0.86, green: 0.89, blue: 0.93, alpha: 1.0))
+        let mouseBtnColor = mouseButtonLit
+            ? NSColor(calibratedRed: 0.49, green: 0.83, blue: 0.99, alpha: 1.0)
+            : NSColor(calibratedRed: 0.58, green: 0.64, blue: 0.72, alpha: 1.0)
+        rect(mx, my + 3, 3, 1, mouseBtnColor)
+        px(mx + 1, my + 3, NSColor(calibratedRed: 0.39, green: 0.45, blue: 0.55, alpha: 1.0))
+
+        // 6. Pixel Coffee Mug + Pixel Steam
+        rect(53, 37, 4, 4, NSColor(calibratedRed: 0.93, green: 0.95, blue: 0.96, alpha: 1.0))
+        px(57, 38, NSColor(calibratedRed: 0.80, green: 0.84, blue: 0.88, alpha: 1.0))
+        px(57, 39, NSColor(calibratedRed: 0.80, green: 0.84, blue: 0.88, alpha: 1.0))
+        rect(54, 37, 2, 1, NSColor(calibratedRed: 0.36, green: 0.20, blue: 0.12, alpha: 1.0))
+        let steamOff = sin(breathPhase * 1.4) > 0 ? 1 : 0
+        px(54 + steamOff, 35, NSColor(calibratedWhite: 1.0, alpha: 0.55))
+        px(55 - steamOff, 33, NSColor(calibratedWhite: 1.0, alpha: 0.40))
+
+        // 7. Halloween Vampire Cape behind body
+        if holiday == .halloween {
+            let capeBlack = NSColor(calibratedRed: 0.08, green: 0.07, blue: 0.11, alpha: 1.0)
+            let capeRed = NSColor(calibratedRed: 0.72, green: 0.11, blue: 0.11, alpha: 1.0)
+            for i in 0..<8 {
+                let shift = i / 2
+                rect(14 + shift, 14 + i, 4, 2, capeBlack)
+                rect(15 + shift, 15 + i, 2, 2, capeRed)
+                rect(47 - shift, 14 + i, 4, 2, capeBlack)
+                rect(48 - shift, 15 + i, 2, 2, capeRed)
+            }
+            rect(13, 28, 39, 8, capeBlack)
+        }
+
+        // 8. Pixel Black & Gold Pomeranian
+        let furBlack = NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.14, alpha: 1.0)
+        let furCharcoal = NSColor(calibratedRed: 0.16, green: 0.17, blue: 0.20, alpha: 1.0)
+        let furGold = NSColor(calibratedRed: 0.87, green: 0.62, blue: 0.27, alpha: 1.0)
+        let furGoldLight = NSColor(calibratedRed: 0.94, green: 0.75, blue: 0.43, alpha: 1.0)
+
+        let bob = happy ? (sin(breathPhase * 4.0) > 0 ? -1 : 0)
+            : (sleeping ? (sin(breathPhase * 0.65) > 0 ? 1 : 0) : (bounceOffset > 1.2 ? 1 : 0))
+        let hy = 22 + bob
+
+        ellipsePx(32, 31, 13, 8, furBlack)
+        ellipsePx(32, 32, 7, 3, furGold)
+
+        // Ears
+        for (ex, ey) in [(21, hy-10),(22, hy-11),(23, hy-12),(22, hy-9),(23, hy-10),(24, hy-11),(25, hy-9)] {
+            rect(ex, ey, 2, 2, furBlack)
+        }
+        for (ex, ey) in [(43, hy-10),(42, hy-11),(41, hy-12),(42, hy-9),(41, hy-10),(40, hy-11),(39, hy-9)] {
+            rect(ex, ey, 2, 2, furBlack)
+        }
+        px(23, hy - 10, furGoldLight)
+        px(41, hy - 10, furGoldLight)
+
+        // Head & side puffs
+        ellipsePx(32, hy, 13, 10.5, furBlack)
+        ellipsePx(20, hy + 2, 3.5, 4, furCharcoal)
+        ellipsePx(44, hy + 2, 3.5, 4, furCharcoal)
+
+        // Gold cheeks & muzzle
+        ellipsePx(23, hy + 3, 3.2, 2.8, furGold)
+        ellipsePx(41, hy + 3, 3.2, 2.8, furGold)
+        ellipsePx(32, hy + 4, 4.5, 3.2, furGoldLight)
+
+        // Rosy blush when happy
+        if happy {
+            let blush = NSColor(calibratedRed: 0.98, green: 0.44, blue: 0.52, alpha: 1.0)
+            rect(22, hy + 1, 3, 2, blush)
+            rect(40, hy + 1, 3, 2, blush)
+        }
+
+        // Eyebrows & Sweating
+        let recentCount = recentTapTimes.count
+        let isSweating = !happy && !sleeping && recentCount >= 8
+        if isSweating {
+            px(25, hy - 4, furGold); px(26, hy - 4, furGold); px(27, hy - 5, furGold)
+            px(39, hy - 4, furGold); px(38, hy - 4, furGold); px(37, hy - 5, furGold)
+            let sy = Int(round(abs(sin(breathPhase * 2.2)) * 2.0))
+            let sweatColor = NSColor(calibratedRed: 0.49, green: 0.83, blue: 0.99, alpha: 1.0)
+            let sweatTop = NSColor(calibratedRed: 0.73, green: 0.90, blue: 0.99, alpha: 1.0)
+            rect(42, hy - 6 + sy, 2, 2, sweatColor); px(42, hy - 7 + sy, sweatTop)
+            rect(20, hy - 5 + sy, 1, 2, sweatColor)
+        } else {
+            rect(25, hy - 5, 3, 2, furGold)
+            rect(37, hy - 5, 3, 2, furGold)
+        }
+
+        // Eyes
+        if happy {
+            let eyeArc = NSColor(calibratedRed: 0.97, green: 0.98, blue: 0.99, alpha: 1.0)
+            px(24, hy - 1, eyeArc); px(25, hy - 2, eyeArc); px(26, hy - 2, eyeArc); px(27, hy - 1, eyeArc)
+            px(37, hy - 1, eyeArc); px(38, hy - 2, eyeArc); px(39, hy - 2, eyeArc); px(40, hy - 1, eyeArc)
+        } else if sleeping {
+            let sleepEye = NSColor(calibratedRed: 0.89, green: 0.91, blue: 0.94, alpha: 1.0)
+            rect(25, hy - 1, 3, 1, sleepEye); px(26, hy, sleepEye)
+            rect(37, hy - 1, 3, 1, sleepEye); px(38, hy, sleepEye)
+        } else if isBlinking {
+            let blinkEye = NSColor(calibratedRed: 0.89, green: 0.91, blue: 0.94, alpha: 1.0)
+            rect(25, hy - 1, 3, 1, blinkEye)
+            rect(37, hy - 1, 3, 1, blinkEye)
+        } else {
+            let eyeBlack = NSColor(calibratedRed: 0.04, green: 0.04, blue: 0.05, alpha: 1.0)
+            rect(25, hy - 2, 3, 3, eyeBlack); px(25, hy - 2, NSColor.white)
+            rect(37, hy - 2, 3, 3, eyeBlack); px(37, hy - 2, NSColor.white)
+        }
+
+        // Nose & Mouth
+        rect(31, hy + 2, 3, 2, NSColor(calibratedRed: 0.04, green: 0.04, blue: 0.05, alpha: 1.0))
+        px(32, hy + 2, NSColor(calibratedRed: 0.61, green: 0.64, blue: 0.69, alpha: 1.0))
+        let mouthDark = NSColor(calibratedRed: 0.16, green: 0.11, blue: 0.09, alpha: 1.0)
+        px(30, hy + 4, mouthDark); px(32, hy + 4, mouthDark); px(34, hy + 4, mouthDark)
+        px(31, hy + 5, mouthDark); px(33, hy + 5, mouthDark)
+
+        if holiday == .halloween {
+            px(30, hy + 5, NSColor.white); px(34, hy + 5, NSColor.white)
+        }
+        if happy || (!sleeping && recentCount >= 4) {
+            rect(31, hy + 5, 3, 2, NSColor(calibratedRed: 0.96, green: 0.45, blue: 0.71, alpha: 1.0))
+        }
+
+        // White Wireless Headphones
+        let white = NSColor(calibratedRed: 0.97, green: 0.98, blue: 0.99, alpha: 1.0)
+        for x in 19...45 {
+            let dx = CGFloat(x - 32) / 13.0
+            let yOff = Int(round(dx * dx * 10.0))
+            px(x, hy - 12 + yOff, white)
+        }
+        rect(17, hy - 2, 3, 6, white)
+        rect(45, hy - 2, 3, 6, white)
+
+        // Christmas Santa Hat
+        if holiday == .christmas {
+            let hatRed = NSColor(calibratedRed: 0.86, green: 0.15, blue: 0.15, alpha: 1.0)
+            rect(22, hy - 12, 20, 3, white)
+            rect(24, hy - 15, 15, 3, hatRed)
+            rect(27, hy - 17, 11, 2, hatRed)
+            rect(34, hy - 16, 6, 3, hatRed)
+            rect(40, hy - 14, 3, 3, NSColor.white)
+        }
+
+        // Chinese New Year Red Wrap Scarf
+        if holiday == .chineseNewYear {
+            rect(19, 29, 27, 4, NSColor(calibratedRed: 0.86, green: 0.15, blue: 0.15, alpha: 1.0))
+            rect(20, 32, 25, 1, NSColor(calibratedRed: 0.60, green: 0.11, blue: 0.11, alpha: 1.0))
+            rect(33, 32, 4, 6, NSColor(calibratedRed: 0.73, green: 0.11, blue: 0.11, alpha: 1.0))
+            rect(33, 37, 4, 1, NSColor(calibratedRed: 0.98, green: 0.80, blue: 0.08, alpha: 1.0))
+            rect(32, 30, 5, 3, NSColor(calibratedRed: 0.94, green: 0.27, blue: 0.27, alpha: 1.0))
+        }
+
+        // Halloween ruby brooch
+        if holiday == .halloween {
+            rect(31, 31, 3, 3, NSColor(calibratedRed: 0.98, green: 0.80, blue: 0.08, alpha: 1.0))
+            px(32, 32, NSColor(calibratedRed: 0.86, green: 0.15, blue: 0.15, alpha: 1.0))
+        }
+
+        // Short Chubby Pixel Paws
+        let pawBlack = NSColor(calibratedRed: 0.12, green: 0.12, blue: 0.15, alpha: 1.0)
+        let pawGold = NSColor(calibratedRed: 0.91, green: 0.68, blue: 0.33, alpha: 1.0)
+        let lTap = Int(round(leftPawProgress * 2.0))
+        let rTap = Int(round(rightPawProgress * 2.0))
+        rect(23, 30, 4, 4 + lTap, pawBlack)
+        rect(23, 33 + lTap, 4, 3, pawGold)
+
+        let rArmX = Int(round(38.0 + rightPawMouseBlend * CGFloat(8 + mox - 38 - 38))) // unused helper; interpolate cleanly:
+        _ = rArmX
+        let kbX: CGFloat = 38.0
+        let kbY: CGFloat = CGFloat(33 + rTap)
+        let msX: CGFloat = CGFloat(46 + mox)
+        let msY: CGFloat = CGFloat(34 + moy + (rightPawProgress > 0.4 ? 1 : 0))
+        let curRX = Int(round(kbX + (msX - kbX) * rightPawMouseBlend))
+        let curRY = Int(round(kbY + (msY - kbY) * rightPawMouseBlend))
+        rect(rightPawMouseBlend > 0.5 ? 41 : 38, 30, 4, 4, pawBlack)
+        rect(curRX, curRY, 4, 3, pawGold)
+
+        // 9. Pure Pixel Floating Hearts (when petted!)
+        if happy {
+            let heartSprite = [
+                "##.##",
+                "#####",
+                "#####",
+                ".###.",
+                "..#.."
+            ]
+            let lift = Int((breathPhase * 2.2).truncatingRemainder(dividingBy: 4.0))
+            let heartColor = NSColor(calibratedRed: 0.98, green: 0.44, blue: 0.52, alpha: 1.0)
+            drawPixelSprite(heartSprite, x: 14, y: 9 - lift, color: heartColor)
+            drawPixelSprite(heartSprite, x: 46, y: 8 - ((lift + 2) % 4), color: heartColor)
+        }
+
+        // 10. Pure Pixel Sleeping Zzz
+        if sleeping {
+            let zSmall = [
+                "###",
+                ".#.",
+                "###"
+            ]
+            let zBig = [
+                "#####",
+                "...#.",
+                "..#..",
+                ".#...",
+                "#####"
+            ]
+            let step = Int((breathPhase * 1.1).truncatingRemainder(dividingBy: 3.0))
+            let zColor = NSColor(calibratedRed: 0.73, green: 0.90, blue: 0.99, alpha: 0.95)
+            drawPixelSprite(zSmall, x: 44, y: 11, color: zColor)
+            if step >= 1 { drawPixelSprite(zSmall, x: 48, y: 7, color: zColor) }
+            if step >= 2 { drawPixelSprite(zBig, x: 52, y: 2, color: zColor) }
+        }
+
+        // 11. Pure Pixel Floating Music Notes (♪ & ♫)
+        if isMusicPlaying {
+            let singleNote = [
+                "..##.",
+                "..#.#",
+                "..#..",
+                ".##..",
+                "###..",
+                ".#..."
+            ]
+            let doubleNote = [
+                "..#####",
+                "..#...#",
+                "..#...#",
+                ".##..##",
+                "###.###",
+                ".#...#."
+            ]
+            let notes: [(sprite: [String], xBase: CGFloat, yBase: CGFloat, off: CGFloat, color: NSColor)] = [
+                (singleNote, 11, 16, 0.0, NSColor(calibratedRed: 0.58, green: 0.77, blue: 0.99, alpha: 1.0)),
+                (doubleNote, 7,  13, 1.3, NSColor(calibratedRed: 0.99, green: 0.83, blue: 0.30, alpha: 1.0)),
+                (singleNote, 51, 15, 2.2, NSColor(calibratedRed: 0.98, green: 0.66, blue: 0.83, alpha: 1.0)),
+            ]
+            for n in notes {
+                let t = ((breathPhase * 0.55 + n.off).truncatingRemainder(dividingBy: 2.8)) / 2.8
+                let alpha: CGFloat = t < 0.15 ? (t / 0.15) : (t > 0.72 ? max(0.0, (1.0 - t) / 0.28) : 1.0)
+                guard alpha > 0.05 else { continue }
+                let nx = Int(round(n.xBase + sin(t * .pi * 2.5) * 1.4))
+                let ny = Int(round(n.yBase - t * 9.0))
+                drawPixelSprite(n.sprite, x: nx, y: ny, color: n.color.withAlphaComponent(alpha))
+            }
+        }
+
+        ctx.restoreGState()
+    }
+
+    // MARK: - Black & Gold Pomeranian + Wired Headphones (Vector Style)
+    private func drawPomeranianBody(in ctx: CGContext, breathY: CGFloat, headBobY: CGFloat, holiday: HolidayMode, sleeping: Bool, happy: Bool) {
         let furBlack = NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.14, alpha: 1.0)
         let furCharcoal = NSColor(calibratedRed: 0.17, green: 0.17, blue: 0.21, alpha: 1.0)
         let furGold = NSColor(calibratedRed: 0.87, green: 0.62, blue: 0.27, alpha: 1.0)
@@ -975,9 +1335,17 @@ final class BongoPomView: NSView {
         furGoldLight.setFill()
         muzzle.fill()
 
+        // Rosy blush when petted
+        if happy {
+            let blush = NSColor(calibratedRed: 0.98, green: 0.44, blue: 0.52, alpha: 0.75)
+            blush.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 92, y: 108, width: 12, height: 7)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 156, y: 108, width: 12, height: 7)).fill()
+        }
+
         // Signature Black & Tan eyebrow dots! (八字眉 when typing super fast)
         let recentCount = recentTapTimes.count
-        let isSweating = recentCount >= 8
+        let isSweating = !happy && !sleeping && recentCount >= 8
         if isSweating {
             ctx.saveGState()
             let leftBrow = NSBezierPath(ovalIn: NSRect(x: -6, y: -3.5, width: 12, height: 7))
@@ -1003,8 +1371,8 @@ final class BongoPomView: NSView {
         }
 
         // Eyes
-        drawEye(cx: 107, cy: 121, blinking: isBlinking, sleeping: sleeping)
-        drawEye(cx: 153, cy: 121, blinking: isBlinking, sleeping: sleeping)
+        drawEye(cx: 107, cy: 121, blinking: isBlinking, sleeping: sleeping, happy: happy)
+        drawEye(cx: 153, cy: 121, blinking: isBlinking, sleeping: sleeping, happy: happy)
 
         // Cute shiny button nose
         let nose = NSBezierPath(ovalIn: NSRect(x: 125.5, y: 105, width: 9, height: 7))
@@ -1034,7 +1402,7 @@ final class BongoPomView: NSView {
             drawVampireFangs(in: ctx)
         }
 
-        if recentCount >= 4 {
+        if happy || recentCount >= 4 {
             let tongue = NSBezierPath(ovalIn: NSRect(x: 126.5, y: 92.5, width: 7, height: 6))
             NSColor(calibratedRed: 0.94, green: 0.48, blue: 0.52, alpha: 1.0).setFill()
             tongue.fill()
@@ -1123,7 +1491,20 @@ final class BongoPomView: NSView {
         inner.fill()
     }
 
-    private func drawEye(cx: CGFloat, cy: CGFloat, blinking: Bool, sleeping: Bool) {
+    private func drawEye(cx: CGFloat, cy: CGFloat, blinking: Bool, sleeping: Bool, happy: Bool) {
+        if happy {
+            let happyEye = NSBezierPath()
+            happyEye.lineWidth = 2.2
+            happyEye.lineCapStyle = .round
+            happyEye.move(to: NSPoint(x: cx - 6, y: cy - 1))
+            happyEye.curve(to: NSPoint(x: cx + 6, y: cy - 1),
+                           controlPoint1: NSPoint(x: cx - 3, y: cy + 5),
+                           controlPoint2: NSPoint(x: cx + 3, y: cy + 5))
+            NSColor(calibratedWhite: 0.96, alpha: 0.95).setStroke()
+            happyEye.stroke()
+            return
+        }
+
         if sleeping {
             let sleepEye = NSBezierPath()
             sleepEye.lineWidth = 2.0
@@ -1387,6 +1768,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         holidayMenuItem.submenu = holidaySubmenu
         menu.addItem(holidayMenuItem)
 
+        let styleMenuItem = NSMenuItem(title: "画面风格", action: nil, keyEquivalent: "")
+        let styleSubmenu = NSMenu()
+        for (title, st) in [("像素风（65×52 细腻）", RenderStyle.pixel), ("原版矢量风", RenderStyle.vector)] {
+            let item = NSMenuItem(title: title, action: #selector(selectRenderStyle(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = st.rawValue
+            item.state = (st == .pixel) ? .on : .off
+            styleSubmenu.addItem(item)
+        }
+        styleMenuItem.submenu = styleSubmenu
+        menu.addItem(styleMenuItem)
+
         menu.addItem(NSMenuItem.separator())
 
         let permItem = NSMenuItem(title: "打开「辅助功能」权限设置", action: #selector(openAccessibilitySettings), keyEquivalent: "")
@@ -1415,12 +1808,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .scrollWheel]) { [weak self] _ in
             DispatchQueue.main.async {
-                self?.pomView.wakeFromIdle(updateMousePosition: true)
+                guard let self = self else { return }
+                self.pomView.wakeFromIdle(updateMousePosition: true, windowFrame: self.window.frame)
             }
         }
-        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .mouseMoved]) { [weak self] event in
             if event.type == .keyDown {
                 self?.pomView.triggerKeyTap(keyCode: event.keyCode)
+            } else if event.type == .mouseMoved {
+                if let wf = self?.window.frame {
+                    self?.pomView.wakeFromIdle(updateMousePosition: true, windowFrame: wf)
+                }
             } else {
                 self?.pomView.triggerMouseTap()
             }
@@ -1464,7 +1862,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleClickThrough() {
         window.ignoresMouseEvents.toggle()
+        pomView.isAntiTouchEnabled = window.ignoresMouseEvents
+        if window.ignoresMouseEvents {
+            pomView.cancelHappy()
+        }
         clickThroughItem.state = window.ignoresMouseEvents ? .on : .off
+    }
+
+    @objc private func selectRenderStyle(_ sender: NSMenuItem) {
+        guard let st = RenderStyle(rawValue: sender.tag) else { return }
+        pomView.renderStyle = st
+        pomView.needsDisplay = true
+        if let items = sender.menu?.items {
+            for item in items {
+                item.state = (item.tag == st.rawValue) ? .on : .off
+            }
+        }
     }
 
     @objc private func selectHoliday(_ sender: NSMenuItem) {
